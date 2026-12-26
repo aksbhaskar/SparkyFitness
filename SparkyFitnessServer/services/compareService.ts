@@ -487,21 +487,33 @@ export async function loadFoodNutrientDays(
   from: string,
   to: string
 ): Promise<DaySeries> {
+  const daysFor = await loadFoodNutrientRange(userId, from, to);
+  return daysFor(column);
+}
+
+/** Read the logged days and totals once for every nutrient in this range. */
+export async function loadFoodNutrientRange(
+  userId: string,
+  from: string,
+  to: string
+) {
   const [rows, foodDays]: [NutritionTotalsRow[], string[]] = await Promise.all([
     reportRepository.getDailyNutritionTotalsRange(userId, from, to),
     compareRepository.getFoodLoggedDays(userId, from, to),
   ]);
   const logged = new Set(foodDays);
-  const out: DaySeries = {};
-  for (const row of rows) {
-    if (!logged.has(row.entry_date)) continue;
+  return (column: FoodVariantNutrientField): DaySeries => {
     // The range row names a few nutrients differently from their column.
     const rowKey = (NUTRITION_RANGE_COL_ALIASES[column] ??
       column) as FoodVariantNutrientField;
-    const value = Number(row[rowKey] ?? 0);
-    out[row.entry_date] = Number.isFinite(value) ? value : 0;
-  }
-  return out;
+    const out: DaySeries = {};
+    for (const row of rows) {
+      if (!logged.has(row.entry_date)) continue;
+      const value = Number(row[rowKey] ?? 0);
+      out[row.entry_date] = Number.isFinite(value) ? value : 0;
+    }
+    return out;
+  };
 }
 
 /** The smoothed trend from weigh-ins, warmed up before the range; no value past the last weigh-in. */

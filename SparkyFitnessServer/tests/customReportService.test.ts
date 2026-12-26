@@ -1,16 +1,18 @@
 import { vi, beforeEach, describe, expect, it } from 'vitest';
 import { getCustomReportData } from '../services/customReportService.js';
 import compareRepository from '../models/compareRepository.js';
+import reportRepository from '../models/reportRepository.js';
 import * as compareService from '../services/compareService.js';
 import * as rangeService from '../services/adaptiveTdeeRangeService.js';
 import * as metricsRepo from '../models/customReportMetricsRepository.js';
 
 vi.mock('../models/compareRepository.js', () => ({
-  default: { getCheckInDays: vi.fn() },
+  default: { getCheckInDays: vi.fn(), getFoodLoggedDays: vi.fn() },
 }));
-vi.mock('../services/compareService.js', () => ({
+vi.mock('../models/reportRepository.js');
+vi.mock('../services/compareService.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../services/compareService.js')>()),
   loadMetricDays: vi.fn(),
-  loadFoodNutrientDays: vi.fn(),
 }));
 vi.mock('../models/customReportMetricsRepository.js', () => ({
   getWaterDays: vi.fn(),
@@ -53,6 +55,10 @@ describe('getCustomReportData', () => {
       calories: { '2026-11-12': 2000 },
     });
     expect(compareService.loadMetricDays).toHaveBeenCalledTimes(2);
+    expect(
+      reportRepository.getDailyNutritionTotalsRange
+    ).not.toHaveBeenCalled();
+    expect(compareRepository.getFoodLoggedDays).not.toHaveBeenCalled();
     expect(compareService.loadMetricDays).toHaveBeenCalledWith(
       'u1',
       'protein',
@@ -171,10 +177,19 @@ describe('getCustomReportData', () => {
     );
   });
 
-  it('reads the extra food nutrients through the nutrient loader with their own columns', async () => {
-    vi.mocked(compareService.loadFoodNutrientDays).mockImplementation(
-      async (_u, column) => ({ '2026-11-12': column === 'sodium' ? 2300 : 31 })
-    );
+  it('reads the food range once for all extra nutrients in a report', async () => {
+    vi.mocked(compareRepository.getFoodLoggedDays).mockResolvedValue([
+      '2026-11-12',
+    ]);
+    vi.mocked(reportRepository.getDailyNutritionTotalsRange).mockResolvedValue([
+      {
+        entry_date: '2026-11-12',
+        fiber: '31',
+        sodium: 2300,
+        saturated_fat: 12,
+      },
+      { entry_date: '2026-11-13', sodium: 100 },
+    ]);
     const result = await getCustomReportData('u1', {
       ...base,
       metrics: ['fiber', 'sodium', 'saturatedFat'],
@@ -182,21 +197,27 @@ describe('getCustomReportData', () => {
     expect(result.metrics).toEqual({
       fiber: { '2026-11-12': 31 },
       sodium: { '2026-11-12': 2300 },
-      saturatedFat: { '2026-11-12': 31 },
+      saturatedFat: { '2026-11-12': 12 },
     });
-    const columns = vi
-      .mocked(compareService.loadFoodNutrientDays)
-      .mock.calls.map((call) => call[1])
-      .sort();
-    expect(columns).toEqual(['dietary_fiber', 'saturated_fat', 'sodium']);
+    const args = ['u1', base.startDate, base.endDate] as const;
+    expect(
+      reportRepository.getDailyNutritionTotalsRange
+    ).toHaveBeenCalledExactlyOnceWith(...args);
+    expect(compareRepository.getFoodLoggedDays).toHaveBeenCalledExactlyOnceWith(
+      ...args
+    );
     expect(compareService.loadMetricDays).not.toHaveBeenCalled();
   });
 
   it('leaves out a day whose foods recorded none of a micronutrient, rather than charting 0', async () => {
-    vi.mocked(compareService.loadFoodNutrientDays).mockResolvedValue({
-      '2026-11-11': 0,
-      '2026-11-12': 18,
-    });
+    vi.mocked(compareRepository.getFoodLoggedDays).mockResolvedValue([
+      '2026-11-11',
+      '2026-11-12',
+    ]);
+    vi.mocked(reportRepository.getDailyNutritionTotalsRange).mockResolvedValue([
+      { entry_date: '2026-11-11', fiber: 0 },
+      { entry_date: '2026-11-12', fiber: 18 },
+    ]);
     const result = await getCustomReportData('u1', {
       ...base,
       metrics: ['fiber'],
