@@ -1,7 +1,7 @@
 import compareRepository from '../models/compareRepository.js';
 import { loadUserTimezone } from '../utils/timezoneLoader.js';
 import * as repo from '../models/customReportMetricsRepository.js';
-import { loadFoodNutrientDays, loadMetricDays } from './compareService.js';
+import { loadFoodNutrientRange, loadMetricDays } from './compareService.js';
 import heartRateZoneService from './heartRateZoneService.js';
 import { getAdaptiveTdeeRange } from './adaptiveTdeeRangeService.js';
 import {
@@ -152,6 +152,7 @@ export async function getCustomReportData(
       }
     : null;
 
+  let foodRange: ReturnType<typeof loadFoodNutrientRange> | undefined;
   const entries = await Promise.all(
     metrics.map(async (key): Promise<[CustomReportMetricKey, DaySeries]> => {
       if (key === 'weight') {
@@ -165,12 +166,9 @@ export async function getCustomReportData(
         // Foods often carry no value for a micronutrient, and a total of 0 on a day with
         // food logged cannot tell "none" from "not recorded". Charting it as 0 would draw
         // a dip that is not real, so such a day is left out instead.
-        const days = await loadFoodNutrientDays(
-          userId,
-          nutrient,
-          startDate,
-          endDate
-        );
+        foodRange ??= loadFoodNutrientRange(userId, startDate, endDate);
+        const daysFor = await foodRange;
+        const days = daysFor(nutrient);
         return [
           key,
           Object.fromEntries(Object.entries(days).filter(([, v]) => v > 0)),
